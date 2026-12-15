@@ -594,7 +594,57 @@
       color:#35575b;
     }
     .shape-hint.show{ display:flex; }
-    .shape-hint i{ color:var(--primary-700); margin-top:4px; }
+
+    /* ===== الزوايا ===== */
+    .corner-field{ grid-column:1 / -1; }
+    .corner-picker{
+      display:grid;
+      grid-template-columns:repeat(3, 1fr);
+      gap:8px;
+    }
+    .corner-chip{
+      display:flex;
+      align-items:center;
+      justify-content:center;
+      gap:6px;
+      padding:10px 6px;
+      border:1px solid #d9e5e6;
+      border-radius:var(--radius);
+      background:#fff;
+      color:#4f666a;
+      font-family:'IBM Plex Sans Arabic', sans-serif;
+      font-size:.82rem;
+      font-weight:600;
+      cursor:pointer;
+      transition:all .2s ease;
+    }
+    .corner-chip svg{
+      width:22px; height:22px;
+      fill:none; stroke:currentColor; stroke-width:2.2;
+      stroke-linecap:round; stroke-linejoin:round;
+    }
+    .corner-chip:hover{ border-color:var(--primary); }
+    .corner-chip.active{
+      border-color:var(--primary);
+      background:rgba(24,220,216,.10);
+      color:var(--primary-700);
+      box-shadow:0 0 6px rgba(24,220,216,0.35);
+    }
+    .corner-detail{
+      display:none;
+      align-items:center;
+      gap:10px;
+      margin-top:8px;
+      padding:8px 10px;
+      border:1px solid rgba(24,220,216,.25);
+      border-radius:var(--radius);
+      background:rgba(24,220,216,.05);
+    }
+    .corner-detail.show{ display:flex; }
+    .corner-diagram{ width:84px; min-width:84px; height:84px; }
+    .corner-detail-text{ flex:1; }
+    .corner-detail-text label{ font-size:.82rem; margin-bottom:4px; }
+    .corner-detail-text small{ display:block; margin-top:4px; font-size:.7rem; color:#6b7b80; line-height:1.5; }
 
     .notes{
       width:100%;
@@ -705,6 +755,29 @@
           <label id="labelWidth">العرض (سم)</label>
           <input type="text" inputmode="numeric" class="num-input" id="width" placeholder="ادخل العرض بالسنتيمتر" />
         </div>
+
+        <div class="field corner-field" id="cornerGroup">
+          <label>شكل الزوايا</label>
+          <div class="corner-picker">
+            <button type="button" class="corner-chip active" data-corner="90">
+              <svg viewBox="0 0 24 24"><path d="M5 20V5h15"/></svg><span>قائمة</span>
+            </button>
+            <button type="button" class="corner-chip" data-corner="R">
+              <svg viewBox="0 0 24 24"><path d="M5 20v-7a8 8 0 0 1 8-8h7"/></svg><span>مدوّرة</span>
+            </button>
+            <button type="button" class="corner-chip" data-corner="E">
+              <svg viewBox="0 0 24 24"><path d="M5 20v-8l7-7h8"/></svg><span>مائلة</span>
+            </button>
+          </div>
+          <div class="corner-detail" id="cornerDetail">
+            <svg class="corner-diagram" id="cornerDiagram" viewBox="0 -4 110 114"></svg>
+            <div class="corner-detail-text">
+              <label id="cornerLabel" for="cornerValue">نصف قطر التدوير (سم)</label>
+              <input type="text" inputmode="decimal" class="num-input" id="cornerValue" placeholder="مثال: 3" />
+              <small id="cornerHelp"></small>
+            </div>
+          </div>
+        </div>
       </div>
 
       <div class="shape-hint" id="shapeHint">
@@ -783,9 +856,6 @@ document.addEventListener("DOMContentLoaded", () => {
   const DELIVERY_FEE = 5000;
   const WA_NUMBER = "9647724522333";
 
-  // ملاحظة كلفة التوصيل إلى إقليم كردستان (تُضاف إلى النص المنسوخ فقط)
-  const KURDISTAN_DELIVERY_NOTE =
-    "📌 ملاحظة: في حال كان التوصيل إلى إقليم كردستان الحبيب، يُضاف مبلغ 1,000 د.ع إلى كلفة التوصيل.";
 
   // زيادة عرض التسعير للدائري بقطر ≤ 100 سم (قطر 80 ← يُسعّر على 90)
   const CIRCLE_PRICING_WIDTH_BUMP_CM = 10;
@@ -905,7 +975,7 @@ document.addEventListener("DOMContentLoaded", () => {
   shapeEl.addEventListener("change", updateFields);
 
   // أزرار الأشكال (تتحكم بالقائمة المخفية)
-  const shapeBtns = document.querySelectorAll(".shape-btn");
+  const shapeBtns = document.querySelectorAll(".shape-btn[data-shape]");
   function syncShapeButtons(){
     shapeBtns.forEach(b => b.classList.toggle("active", b.dataset.shape === shapeEl.value));
   }
@@ -918,6 +988,103 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   shapeEl.addEventListener("change", syncShapeButtons);
   syncShapeButtons();
+
+  // ===== الزوايا: قائمة 90° / مدوّرة R / مائلة E =====
+  // R = نصف قطر التدوير (يُقاس من الزاوية الوهمية لبداية التدوير)
+  // E = طول القصة المايلة نفسها
+  // الزوايا ما تغيّر السعر، بس تنكتب ويا القياس بالطلب
+  const cornerGroup  = document.getElementById("cornerGroup");
+  const cornerChips  = document.querySelectorAll(".corner-chip");
+  const cornerDetail = document.getElementById("cornerDetail");
+  const cornerEl     = document.getElementById("cornerValue");
+  const cornerLabel  = document.getElementById("cornerLabel");
+  const cornerHelp   = document.getElementById("cornerHelp");
+  const cornerDiagram = document.getElementById("cornerDiagram");
+  let cornerType = "90";
+
+  function usesCorners(shape){ return shape === "مستطيل" || shape === "مربع"; }
+
+  function cornerName(type){
+    if(type === "R") return "مدوّرة";
+    if(type === "E") return "مائلة";
+    return "قائمة 90°";
+  }
+
+  // نص الزاوية للعرض بالموقع والواتساب (بدون رموز إنجليزية)
+  function cornerFriendly(code){
+    if(!code) return "";
+    const t = code[0], v = code.slice(1);
+    if(t === "R") return `مدوّرة (نصف القطر ${v} سم)`;
+    if(t === "E") return `مائلة (طول الحافة ${v} سم)`;
+    return "";
+  }
+
+  // صيغة الزاوية بالنص المنسوخ: "مدورة بمقدار R7" أو "مائلة بمقدار E5"
+  function cornerCopy(code){
+    if(!code) return "";
+    return `${code[0] === "R" ? "مدورة" : "مائلة"} بمقدار ${code}`;
+  }
+
+  // كود الزاوية مثل R3 أو E3.5 (فارغ للزاوية القائمة)
+  function currentCornerCode(){
+    if(!usesCorners(shapeEl.value) || cornerType === "90") return "";
+    const v = cornerEl.value;
+    return v ? `${cornerType}${v}` : cornerType;
+  }
+
+  const ARROW_DEF = '<defs><marker id="ah" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 1 L9 5 L0 9z" fill="#4f666a"/></marker></defs>';
+  const DIAGRAMS = {
+    R: `<path d="M20 22 H98 M20 22 V100" stroke="#e05656" stroke-width="2" stroke-dasharray="5 4" fill="none"/>
+        <path d="M98 22 H62 A42 42 0 0 0 20 64 V100" stroke="#0f8f8c" stroke-width="5" fill="none" stroke-linecap="round"/>
+        <circle cx="20" cy="22" r="4" fill="#e05656"/>
+        <path d="M24 10 H58" stroke="#4f666a" stroke-width="2" marker-start="url(#ah)" marker-end="url(#ah)"/>`,
+    E: `<path d="M20 22 H98 M20 22 V100" stroke="#e05656" stroke-width="2" stroke-dasharray="5 4" fill="none"/>
+        <path d="M98 22 H58 L20 60 V100" stroke="#0f8f8c" stroke-width="5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+        <circle cx="20" cy="22" r="4" fill="#e05656"/>
+        <path d="M64 36 L34 66" stroke="#4f666a" stroke-width="2" marker-start="url(#ah)" marker-end="url(#ah)"/>`
+  };
+
+  cornerEl.addEventListener("input", () => {
+    let val = cornerEl.value
+      .replace(/[٠١٢٣٤٥٦٧٨٩]/g, d => d.charCodeAt(0) - 1632)
+      .replace(/[٫,]/g, ".")
+      .replace(/[^0-9.]/g, "");
+    const parts = val.split(".");
+    if(parts.length > 2) val = parts[0] + "." + parts.slice(1).join("");
+    cornerEl.value = val;
+  });
+
+  function updateCornerUI(){
+    const shape = shapeEl.value;
+    cornerGroup.style.display = usesCorners(shape) ? "" : "none";
+    cornerChips.forEach(c => c.classList.toggle("active", c.dataset.corner === cornerType));
+    const on = usesCorners(shape) && cornerType !== "90";
+    cornerDetail.classList.toggle("show", on);
+    if(!on) return;
+    cornerDiagram.innerHTML = ARROW_DEF + DIAGRAMS[cornerType];
+    if(cornerType === "R"){
+      cornerLabel.textContent = "نصف قطر التدوير (سم)";
+      cornerHelp.textContent = "يُقاس من رأس الزاوية (النقطة الحمراء) حتى بداية التدوير.";
+    }else{
+      cornerLabel.textContent = "طول الحافة المائلة (سم)";
+      cornerHelp.textContent = "يُقاس طول الحافة المائلة من بدايتها إلى نهايتها.";
+    }
+  }
+
+  cornerChips.forEach(chip => {
+    chip.addEventListener("click", () => {
+      if(cornerType === chip.dataset.corner) return;
+      cornerType = chip.dataset.corner;
+      cornerEl.value = "";
+      resultBox.classList.remove("show");
+      addToCartBtn.style.display = "none";
+      tempItem = null;
+      updateCornerUI();
+      if(cornerType !== "90") setTimeout(() => cornerEl.focus(), 50);
+    });
+  });
+  shapeEl.addEventListener("change", updateCornerUI);
+  updateCornerUI();
 
   function computeArea(shape,h,w){
     const hM = h/100;
@@ -1058,7 +1225,7 @@ document.addEventListener("DOMContentLoaded", () => {
   addToCartBtn.addEventListener("click", () => {
     trackButtonEvent("أضف إلى السلة");
     if(tempItem) {
-      const existingItemIndex = cart.findIndex(item => item.shape === tempItem.shape && item.dimsText === tempItem.dimsText);
+      const existingItemIndex = cart.findIndex(item => item.shape === tempItem.shape && item.dimsText === tempItem.dimsText && (item.corner || "") === (tempItem.corner || ""));
 
       if (existingItemIndex > -1) {
         cart[existingItemIndex].quantity += 1;
@@ -1110,6 +1277,23 @@ document.addEventListener("DOMContentLoaded", () => {
       return;
     }
 
+    // التحقق من قياس الزاوية
+    if(usesCorners(shape) && cornerType !== "90"){
+      const v = Number(cornerEl.value);
+      if(!v || v <= 0){
+        alert(cornerType === "R" ? "يرجى إدخال نصف قطر التدوير." : "يرجى إدخال طول الحافة المائلة.");
+        cornerEl.focus();
+        return;
+      }
+      const shortSide = shape === "مربع" ? h : w;
+      const leg = cornerType === "E" ? v / Math.SQRT2 : v;
+      if(leg > shortSide / 2){
+        alert("⚠️ قياس الزاوية كبير مقارنةً بعرض الطاولة، يرجى التأكد من القياس.");
+        cornerEl.focus();
+        return;
+      }
+    }
+
     trackButtonEvent("احسب");
 
     const basePrice = computePrice(shape,h,w);
@@ -1136,13 +1320,30 @@ document.addEventListener("DOMContentLoaded", () => {
       dimsCopyText = `${h}`;
     }
 
+    const corner = currentCornerCode();
+
     tempItem = {
       shape: shape,
       dimsText: dimsText,
+      corner: corner,
       price: price,
       weight: weight,
-      quantity: 1 
+      quantity: 1
     };
+
+    const cornerRow = corner ? `
+      <div class="row">
+        <div class="row-main">
+          <i class="fa-solid fa-vector-square"></i>
+          <div class="label-wrap">
+            <div class="label">${cornerType === "R" ? "التدوير" : "الميلان"}</div>
+          </div>
+        </div>
+        <div class="value">
+          <span class="num">${cornerEl.value}</span>
+          <span class="unit">سم</span>
+        </div>
+      </div>` : "";
 
     resultBox.innerHTML = `
       <div class="row">
@@ -1168,7 +1369,7 @@ document.addEventListener("DOMContentLoaded", () => {
           <span class="num" dir="ltr">${dimsText}</span>
           <span class="unit">سم</span>
         </div>
-      </div>
+      </div>${cornerRow}
       <div class="row">
         <div class="row-main">
           <i class="fa-solid fa-weight-hanging"></i>
@@ -1198,9 +1399,10 @@ document.addEventListener("DOMContentLoaded", () => {
     const priceWithDelivery = price + DELIVERY_FEE;
     resultBox.dataset.copyText =
       `السعر مع التوصيل: ${formatPriceTextForCopy(priceWithDelivery)}\n` +
-      `الوزن للقياس ${dimsCopyText} = ${formatWeightTextForCopy(Number(weight))}\n\n` +
-      (isSpecialShape(shape) ? SPECIAL_SHAPE_NOTE + "\n\n" : "") +
-      KURDISTAN_DELIVERY_NOTE;
+      `الوزن للقياس ${dimsCopyText} = ${formatWeightTextForCopy(Number(weight))}\n` +
+      (corner ? `الزوايا: ${cornerCopy(corner)}\n` : "") +
+      (isSpecialShape(shape) ? "\n" + SPECIAL_SHAPE_NOTE : "");
+    resultBox.dataset.copyText = resultBox.dataset.copyText.trim();
 
     resultBox.classList.add("show");
     addToCartBtn.style.display = "flex";
@@ -1239,6 +1441,7 @@ document.addEventListener("DOMContentLoaded", () => {
               <span dir="ltr" style="display:inline-block">${item.dimsText}</span>
               <span>سم</span>
             </div>
+            ${item.corner ? `<div class="cart-item-badge"><span>الزوايا:</span> <span>${cornerFriendly(item.corner)}</span></div>` : ""}
             <div class="quantity-control">
               <button type="button" class="qty-btn plus-btn" title="زيادة الكمية"><i class="fa-solid fa-plus" style="font-size:0.75rem;"></i></button>
               <span class="qty-val">${item.quantity}</span>
@@ -1295,12 +1498,14 @@ document.addEventListener("DOMContentLoaded", () => {
       // رسالة الواتساب (كما هي)
       msg += `${index + 1}. ${shapeTitleText} (الكمية: ${item.quantity})\n`;
       msg += `القياس: ${dimsClean} سم\n`;
+      if(item.corner) msg += `الزوايا: ${cornerFriendly(item.corner)}\n`;
       msg += `السعر: ${fmt(item.price * item.quantity)} د.ع\n\n`;
 
       // نص النسخ: العدد + القياس + الوزن + السعر (كلها للقطعة الواحدة بغض النظر عن العدد)
       copyBlocks.push(
         `${index + 1}. ${shapeTitleText} (العدد: ${item.quantity})\n` +
         `القياس: ${dimsClean} سم\n` +
+        (item.corner ? `الزوايا: ${cornerCopy(item.corner)}\n` : "") +
         `الوزن: ${formatWeightTextForCopy(Number(item.weight))}\n` +
         `السعر: ${fmt(item.price)} د.ع`
       );
@@ -1323,15 +1528,12 @@ document.addEventListener("DOMContentLoaded", () => {
       `التوصيل: ${fmt(DELIVERY_FEE)} د.ع\n` +
       `السعر الكلي: ${fmt(grandTotal)} د.ع`;
 
-    // ملاحظة كردستان تُضاف لنص النسخ فقط (وليس لرسالة الواتساب)
     cartContainer.dataset.copyText =
       "🧾 تفاصيل الطلب:\n\n" +
       copyBlocks.join("\n\n") +
       "\n\n\n" +
       totalsCopy +
-      "\n\n" +
-      (hasSpecial ? SPECIAL_SHAPE_NOTE + "\n\n" : "") +
-      KURDISTAN_DELIVERY_NOTE;
+      (hasSpecial ? "\n\n" + SPECIAL_SHAPE_NOTE : "");
 
     checkoutBtn.href = `https://wa.me/${WA_NUMBER}?text=${encodeURIComponent(msg)}`;
     checkoutBtn.onclick = () => {
