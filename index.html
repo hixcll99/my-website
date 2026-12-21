@@ -1115,10 +1115,15 @@ document.addEventListener("DOMContentLoaded", () => {
   };
 
   // عرض الرولة المستخدمة = عرض الميز مقرّب لفوق لأقرب 10 سم (أقل شي 50)
+  // رولات نافدة حالياً ← تتسعّر على الرولة الأعرض المتوفرة
+  // لما ترجع الرولة، احذفها من هنا
+  const OUT_OF_STOCK_ROLLS = { 50: 60, 110: 120 };
+
   function getRollWidthCm(widthCm){
     const rounded = Math.ceil(widthCm / 10) * 10;
-    const roll = Math.max(MIN_ROLL_WIDTH_CM, rounded);
+    let roll = Math.max(MIN_ROLL_WIDTH_CM, rounded);
     if(roll > MAX_ROLL_WIDTH_CM) return null; // أعرض من أكبر رولة
+    while(OUT_OF_STOCK_ROLLS[roll]) roll = OUT_OF_STOCK_ROLLS[roll];
     return roll;
   }
 
